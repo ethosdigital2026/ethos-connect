@@ -134,6 +134,21 @@
     #lista-hist .h-res { display: block; font-size: 17px; font-weight: 700; word-break: break-all; }
     .vazio { color: var(--texto-suave); font-size: 12px; text-align: center; margin-top: 30px; }
 
+    /* Tema escuro: tons quase pretos no lugar do azul da marca */
+    :root[data-tema=escuro] {
+      --azul: #0A0F18;
+      --azul-claro: #121A27;
+      --azul-borda: #222E42;
+      --azul-tecla: #1A2434;
+      --texto-suave: #8E9BB0;
+    }
+    :root[data-tema=escuro] .teclas .funcao { background: #151E2C; }
+    :root[data-tema=escuro] .teclas .operador { background: #222E42; }
+    :root[data-tema=escuro] .teclas button:active,
+    :root[data-tema=escuro] .teclas button.apertada { background: #2E3D56; }
+    :root[data-tema=escuro] .teclas .igual { background: #F5B83D; color: #0A0F18; }
+    :root[data-tema=escuro] .teclas .igual:hover { background: #F8C964; }
+
     @media (max-width: 720px) { .historico { display: none; } }
     @media (max-height: 560px) {
       .teclas button { height: 44px; }
@@ -186,6 +201,7 @@
     <div id="lista-hist"></div>
   </aside>
 
+  <script src="tema.js"></script>
   <script>
     'use strict';
     const $ = (s) => document.querySelector(s);

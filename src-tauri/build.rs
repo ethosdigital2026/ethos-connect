@@ -6,7 +6,13 @@ const COMANDOS: &[&str] = &[
     "remover_pin", "remover_servico", "salvar_config", "servico_evento", "ui_expandir",
     // Área de downloads
     "listar_downloads", "abrir_download", "mostrar_download", "remover_download",
-    "limpar_downloads", "arrastar_download",
+    "limpar_downloads", "arrastar_download", "ler_download",
+    // Manutenção: espaço, diagnóstico, backup
+    "info_espaco", "liberar_espaco", "diagnostico_texto", "exportar_backup", "reiniciar_app", "aviso_inicial",
+    // WhatsApp: conversa por número e lembretes
+    "abrir_conversa", "focar_conversa", "notificar_lembrete",
+    // Print da tela e bloco de notas
+    "capturar_tela", "painel_notas", "carregar_notas", "salvar_notas",
 ];
 
 fn main() {

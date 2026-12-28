@@ -112,25 +112,63 @@
     avisar('zoom', { acao });
   }, true);
 
-  // Ctrl+Alt+B esconde/mostra a barra do Ethos Connect, mesmo com o foco no site
+  // Atalhos do Ethos Connect, mesmo com o foco no site:
+  // Ctrl+Alt+B esconde/mostra a barra; Ctrl+1…9 pula para o 1º…9º serviço
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyB') {
       e.preventDefault();
       e.stopPropagation();
       avisar('atalho', { acao: 'barra' });
+    } else if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && /^Digit[1-9]$/.test(e.code)) {
+      e.preventDefault();
+      e.stopPropagation();
+      avisar('atalho', { acao: 'servico', n: +e.code.slice(5) });
     }
   }, true);
 
   if (location.hostname === 'web.whatsapp.com') {
     divisoriaWhatsApp();
-    // Diagnóstico: anota se a sessão voltou logada ou caiu no QR code
+    estadoSessao();
+    conversaAberta();
+  }
+
+  // Diagnóstico: anota se a sessão voltou logada ou caiu no QR code, e depois
+  // anota quando isso mudar durante o uso (para achar a causa de desconexões)
+  function estadoSessao() {
+    const ler = () => (document.getElementById('side') ? 'LOGADO'
+      : document.querySelector('[data-ref], canvas[aria-label]') ? 'PEDINDO QR CODE' : '');
     setTimeout(() => {
-      const logado = !!document.getElementById('side');
-      const qr = !!document.querySelector('[data-ref], canvas[aria-label]');
+      let anterior = ler();
       avisar('diagnostico', {
-        texto: `ao abrir: ${logado ? 'LOGADO' : qr ? 'PEDINDO QR CODE' : 'indefinido'} (localStorage com ${localStorage.length} chaves)`,
+        texto: `ao abrir: ${anterior || 'indefinido'} (localStorage com ${localStorage.length} chaves)`,
       });
+      setInterval(() => {
+        const agora = ler();
+        if (agora && agora !== anterior) {
+          if (anterior) avisar('diagnostico', { texto: `mudou: ${anterior} -> ${agora} (localStorage com ${localStorage.length} chaves)` });
+          anterior = agora;
+        }
+      }, 30000);
     }, 40000);
+  }
+
+  // Nome da conversa aberta (para "me lembra disso" e o bloco de notas)
+  function conversaAberta() {
+    let ultima = null;
+    setInterval(() => {
+      const cabecalho = document.querySelector('#main header');
+      let nome = '';
+      if (cabecalho) {
+        const el = cabecalho.querySelector('[data-testid="conversation-info-header-chat-title"]')
+          || cabecalho.querySelector('span[title]')
+          || cabecalho.querySelector('span[dir="auto"]');
+        nome = ((el && (el.getAttribute('title') || el.textContent)) || '').trim();
+      }
+      if (nome !== ultima) {
+        ultima = nome;
+        avisar('conversa', { nome });
+      }
+    }, 1200);
   }
 
   // Divisória arrastável entre a lista de conversas e o chat.

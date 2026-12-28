@@ -1,0 +1,53 @@
+# Gera o instalador do Ethos Connect num computador Windows do GitHub.
+# Como usar: aba Actions > "Gerar instalador" > Run workflow.
+# No fim aparece um rascunho em Releases com o instalador, a assinatura e o
+# latest.json (atualização automática). Confira e clique em Publicar.
+name: Gerar instalador
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: instalador
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Instalar o Tauri CLI
+        run: npm ci
+
+      - name: Compilar, assinar e criar o rascunho do release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Chave que assina as atualizações (Settings > Secrets and variables > Actions)
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Ethos Connect __VERSION__
+          releaseBody: |
+            Para instalar: baixe o arquivo que termina em **x64-setup.exe** e abra.
+            Quem já tem o Ethos Connect recebe esta versão sozinho.
+          releaseDraft: true
+          prerelease: false
+          updaterJsonPreferNsis: true

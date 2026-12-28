@@ -1,9 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "padrao",
-  "description": "Barra lateral e telas internas do Ethos Connect (calculadora, downloads)",
+  "description": "Barra lateral, bloco de notas e telas internas do Ethos Connect (calculadora, downloads)",
   "windows": ["principal"],
-  "webviews": ["barra", "svc-*"],
+  "webviews": ["barra", "notas", "svc-*"],
   "permissions": [
     "core:default",
     "allow-abrir-externo", "allow-abrir-servico", "allow-bloquear-agora", "allow-carregar-config",
@@ -14,6 +14,10 @@
     "allow-remover-pin", "allow-remover-servico", "allow-salvar-config", "allow-servico-evento",
     "allow-ui-expandir",
     "allow-listar-downloads", "allow-abrir-download", "allow-mostrar-download", "allow-remover-download",
-    "allow-limpar-downloads", "allow-arrastar-download"
+    "allow-limpar-downloads", "allow-arrastar-download", "allow-ler-download",
+    "allow-info-espaco", "allow-liberar-espaco", "allow-diagnostico-texto", "allow-exportar-backup",
+    "allow-reiniciar-app", "allow-aviso-inicial",
+    "allow-abrir-conversa", "allow-focar-conversa", "allow-notificar-lembrete",
+    "allow-capturar-tela", "allow-painel-notas", "allow-carregar-notas", "allow-salvar-notas"
   ]
 }

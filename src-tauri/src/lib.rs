@@ -3,12 +3,15 @@
 //! Uma janela ("principal") com:
 //! - a barra lateral ("barra"), que é o index.html em src/ e também ocupa a tela toda
 //!   quando abre um diálogo, a tela de abertura ou o bloqueio;
-//! - um webview por serviço ("svc-<id>"), cada um com seu perfil de login do WebView2.
+//! - um webview por serviço ("svc-<id>"), cada um com seu perfil de login do WebView2;
+//! - o bloco de notas ("notas"), um painel à direita do serviço aberto.
 
 mod atualizacao;
 mod bloqueio;
+mod captura;
 mod diario;
 mod downloads;
+mod manutencao;
 mod sistema;
 
 use serde::Serialize;
@@ -35,6 +38,8 @@ use downloads::Downloads;
 const LARGURA_BARRA: f64 = 72.0;
 /// Precisa bater com --largura-faixa no estilo.css
 const LARGURA_FAIXA: f64 = 6.0;
+/// Largura do bloco de notas quando aberto
+const LARGURA_NOTAS: f64 = 340.0;
 const PREFIXO_SERVICO: &str = "svc-";
 const AZUL: Color = Color(14, 38, 70, 255);
 
@@ -51,6 +56,8 @@ struct Tela {
     expandida: bool,
     barra_oculta: bool,
     ativo: Option<String>,
+    /// Bloco de notas aberto ao lado do serviço
+    notas: bool,
 }
 
 struct InfoServico {
@@ -74,6 +81,8 @@ struct Estado {
     /// Processo do navegador do WebView2, para esperar ele gravar tudo ao fechar
     pid_navegador: Mutex<Option<u32>>,
     encerrado: Mutex<bool>,
+    /// Recado para mostrar uma vez ao abrir (ex.: quanto espaço foi liberado)
+    aviso_inicial: Mutex<Option<String>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -119,13 +128,25 @@ fn organizar(app: &AppHandle) {
         let _ = barra.set_size(PhysicalSize::new(largura, tamanho.height));
     }
     let alvo = if cheia { None } else { tela.ativo.as_deref().map(rotulo) };
+    let livre = tamanho.width.saturating_sub(lateral);
+    // O bloco de notas divide o espaço com o serviço (no máximo metade)
+    let notas = if tela.notas && alvo.is_some() { ((LARGURA_NOTAS * escala).round() as u32).min(livre / 2) } else { 0 };
     for w in webviews_de_servico(app) {
         if Some(w.label()) == alvo.as_deref() {
             let _ = w.set_position(PhysicalPosition::new(lateral as i32, 0));
-            let _ = w.set_size(PhysicalSize::new(tamanho.width.saturating_sub(lateral).max(1), tamanho.height));
+            let _ = w.set_size(PhysicalSize::new(livre.saturating_sub(notas).max(1), tamanho.height));
             let _ = w.show();
         } else {
             let _ = w.hide();
+        }
+    }
+    if let Some(painel) = app.get_webview("notas") {
+        if notas > 0 {
+            let _ = painel.set_position(PhysicalPosition::new((tamanho.width - notas) as i32, 0));
+            let _ = painel.set_size(PhysicalSize::new(notas, tamanho.height));
+            let _ = painel.show();
+        } else {
+            let _ = painel.hide();
         }
     }
 }
@@ -162,6 +183,9 @@ pub(crate) fn encerrar_servicos(app: &AppHandle) {
     for w in webviews_de_servico(app) {
         let _ = w.close();
     }
+    if let Some(painel) = app.get_webview("notas") {
+        let _ = painel.close();
+    }
 }
 
 /// Desfaz o encerrar_servicos (ex.: atualização que não instalou)
@@ -175,16 +199,23 @@ pub(crate) fn reabrir_servicos(app: &AppHandle) {
 fn esperar_navegador(app: &AppHandle) {
     use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
-    let Some(pid) = *app.state::<Estado>().pid_navegador.lock().unwrap() else { return };
+    let estado = app.state::<Estado>();
+    let Some(pid) = *estado.pid_navegador.lock().unwrap() else { return };
+    // Se não der tempo de fechar aqui, a próxima abertura espera por ele
+    manutencao::guardar_pid(&estado.pasta_local, pid);
     let inicio = Instant::now();
     unsafe {
-        let Ok(processo) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return };
+        let Ok(processo) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
+            manutencao::apagar_pid(&estado.pasta_local);
+            return;
+        };
         let r = WaitForSingleObject(processo, 4000);
         let ms = inicio.elapsed().as_millis();
         if r == WAIT_OBJECT_0 {
             anotar(format!("encerrado: navegador gravou e fechou em {ms} ms"));
+            manutencao::apagar_pid(&estado.pasta_local);
         } else {
-            anotar(format!("encerrado: TEMPO ESGOTADO esperando o navegador ({ms} ms)"));
+            anotar(format!("encerrado: navegador ainda gravando depois de {ms} ms (a próxima abertura espera)"));
         }
         let _ = CloseHandle(processo);
     }
@@ -528,7 +559,13 @@ fn servico_evento(app: AppHandle, webview: Webview, tipo: String, dados: Value) 
             let _ = abrir_externo(app, texto("url"));
         }
         "atalho" => {
-            let _ = app.emit_to("barra", "atalho", serde_json::json!({ "acao": texto("acao") }));
+            let n = dados.get("n").and_then(Value::as_u64).unwrap_or(0);
+            let _ = app.emit_to("barra", "atalho", serde_json::json!({ "acao": texto("acao"), "n": n }));
+        }
+        // Conversa aberta no WhatsApp (para lembretes e o bloco de notas)
+        "conversa" => {
+            let nome: String = texto("nome").chars().take(120).collect();
+            let _ = app.emit_to("barra", "servico-conversa", serde_json::json!({ "id": id, "nome": nome }));
         }
         "atividade" => {
             app.state::<Estado>().bloqueio.lock().unwrap().ultima_atividade = Instant::now();
@@ -660,6 +697,176 @@ async fn arrastar_download(app: AppHandle, lista: State<'_, Downloads>, id: u64)
     downloads::arrastar(&app, caminho)
 }
 
+/// Conteúdo de um arquivo baixado, para a prévia (imagem, PDF, vídeo, áudio)
+#[tauri::command]
+async fn ler_download(lista: State<'_, Downloads>, id: u64) -> Res<tauri::ipc::Response> {
+    const LIMITE: u64 = 40 * 1024 * 1024;
+    let caminho = caminho_download(&lista, id)?;
+    let tamanho = std::fs::metadata(&caminho).map_err(|_| "O arquivo não está mais nessa pasta.".to_string())?.len();
+    if tamanho > LIMITE {
+        return Err("Arquivo grande demais para a prévia. Use \"Abrir\".".into());
+    }
+    let bytes = std::fs::read(&caminho).map_err(erro)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+// ---------- Manutenção: espaço, diagnóstico, backup ----------
+
+#[tauri::command]
+async fn info_espaco(estado: State<'_, Estado>) -> Res<manutencao::Espaco> {
+    Ok(manutencao::medir(&estado.pasta_local))
+}
+
+/// Fecha tudo com calma e abre o app de novo
+fn reiniciar(app: &AppHandle, motivo: &str) {
+    anotar(format!("reiniciando: {motivo}"));
+    encerrar_servicos(app);
+    esperar_navegador(app);
+    app.restart();
+}
+
+#[tauri::command]
+async fn reiniciar_app(app: AppHandle) {
+    reiniciar(&app, "pedido pela tela");
+}
+
+/// O cache só pode ser apagado com o WebView2 fechado: marca e reinicia
+#[tauri::command]
+async fn liberar_espaco(app: AppHandle, estado: State<'_, Estado>) -> Res<()> {
+    manutencao::marcar_limpeza(&estado.pasta_local).map_err(erro)?;
+    reiniciar(&app, "liberar espaço");
+    Ok(())
+}
+
+#[tauri::command]
+fn aviso_inicial(estado: State<Estado>) -> Option<String> {
+    estado.aviso_inicial.lock().unwrap().take()
+}
+
+#[derive(Serialize)]
+struct Diagnostico {
+    texto: String,
+    arquivo: Option<downloads::Download>,
+}
+
+/// Junta o diagnóstico e também salva em Downloads (para arrastar para uma conversa)
+#[tauri::command]
+async fn diagnostico_texto(app: AppHandle, estado: State<'_, Estado>) -> Res<Diagnostico> {
+    let abertos: Vec<String> = {
+        let servicos = estado.servicos.lock().unwrap();
+        let mut v: Vec<String> = webviews_de_servico(&app)
+            .iter()
+            .filter_map(|w| w.label().strip_prefix(PREFIXO_SERVICO).map(str::to_string))
+            .map(|id| servicos.get(&id).map(|s| s.nome.clone()).filter(|n| !n.is_empty()).unwrap_or(id))
+            .collect();
+        v.sort();
+        v
+    };
+    let versao = app.package_info().version.to_string();
+    let texto = manutencao::texto_diagnostico(&versao, &estado.pasta_local, &abertos);
+    let nome = format!("Ethos Connect - diagnóstico {}.txt", chrono::Local::now().format("%Y-%m-%d %Hh%M"));
+    let arquivo = downloads::salvar_arquivo(&app, &nome, texto.as_bytes()).ok();
+    anotar("diagnóstico gerado");
+    Ok(Diagnostico { texto, arquivo })
+}
+
+#[tauri::command]
+async fn exportar_backup(app: AppHandle, conteudo: String) -> Res<downloads::Download> {
+    serde_json::from_str::<Value>(&conteudo).map_err(erro)?;
+    let nome = format!("Ethos Connect - backup {}.json", chrono::Local::now().format("%Y-%m-%d"));
+    let d = downloads::salvar_arquivo(&app, &nome, conteudo.as_bytes())?;
+    anotar("backup das configurações exportado");
+    Ok(d)
+}
+
+// ---------- WhatsApp: conversa por número e lembretes ----------
+
+/// Abre a conversa com um número, mesmo sem o contato salvo
+#[tauri::command]
+async fn abrir_conversa(app: AppHandle, id: String, numero: String, texto: Option<String>) -> Res<()> {
+    let numero: String = numero.chars().filter(char::is_ascii_digit).collect();
+    if !(8..=15).contains(&numero.len()) {
+        return Err("Número inválido.".into());
+    }
+    let w = app.get_webview(&rotulo(&id)).ok_or("O WhatsApp ainda não abriu.")?;
+    let mut parametros = vec![("phone", numero)];
+    if let Some(t) = texto.filter(|t| !t.trim().is_empty()) {
+        parametros.push(("text", t));
+    }
+    let url = Url::parse_with_params("https://web.whatsapp.com/send", &parametros).map_err(erro)?;
+    w.navigate(url).map_err(erro)?;
+    Ok(())
+}
+
+/// Tenta abrir na lista do WhatsApp a conversa com esse nome (se estiver visível)
+#[tauri::command]
+async fn focar_conversa(app: AppHandle, id: String, nome: String) -> Res<()> {
+    let w = app.get_webview(&rotulo(&id)).ok_or("O WhatsApp ainda não abriu.")?;
+    let nome = serde_json::to_string(&nome).map_err(erro)?;
+    w.eval(format!(
+        r#"(() => {{
+          const nome = {nome};
+          const alvo = [...document.querySelectorAll('#pane-side span[title]')].find((s) => s.getAttribute('title') === nome);
+          if (!alvo) return;
+          const linha = alvo.closest('[role="listitem"], [role="row"], [role="gridcell"]') || alvo;
+          for (const tipo of ['mousedown', 'mouseup', 'click']) {{
+            linha.dispatchEvent(new MouseEvent(tipo, {{ bubbles: true, cancelable: true, view: window }}));
+          }}
+        }})()"#
+    ))
+    .map_err(erro)
+}
+
+/// Lembrete vence: avisa mesmo com as notificações dos serviços desligadas
+#[tauri::command]
+fn notificar_lembrete(app: AppHandle, titulo: String, corpo: String) {
+    anotar("lembrete avisado");
+    let _ = app.notification().builder().title(titulo).body(corpo).show();
+}
+
+// ---------- Print e bloco de notas ----------
+
+#[tauri::command]
+async fn capturar_tela(app: AppHandle, estado: State<'_, Estado>, colar: bool) -> Res<()> {
+    let alvo = if colar { estado.tela.lock().unwrap().ativo.as_deref().map(rotulo) } else { None };
+    captura::capturar(&app, alvo)
+}
+
+#[tauri::command]
+async fn painel_notas(app: AppHandle, estado: State<'_, Estado>, abrir: bool) -> Res<()> {
+    if abrir && app.get_webview("notas").is_none() {
+        let janela = principal(&app)?;
+        let painel = janela
+            .add_child(
+                WebviewBuilder::new("notas", WebviewUrl::App(PathBuf::from("notas.html")))
+                    .disable_drag_drop_handler()
+                    .zoom_hotkeys_enabled(false)
+                    .background_color(Color(255, 255, 255, 255)),
+                LogicalPosition::new(-10_000.0, 0.0),
+                LogicalSize::new(LARGURA_NOTAS, 600.0),
+            )
+            .map_err(erro)?;
+        let _ = painel.hide();
+    }
+    estado.tela.lock().unwrap().notas = abrir;
+    organizar(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn carregar_notas(estado: State<Estado>) -> Option<String> {
+    std::fs::read_to_string(estado.pasta_config.join("notas.json")).ok()
+}
+
+#[tauri::command]
+fn salvar_notas(estado: State<Estado>, conteudo: String) -> Res<()> {
+    serde_json::from_str::<Value>(&conteudo).map_err(erro)?;
+    let destino = estado.pasta_config.join("notas.json");
+    let temp = destino.with_extension("json.tmp");
+    std::fs::write(&temp, conteudo).map_err(erro)?;
+    std::fs::rename(&temp, &destino).map_err(erro)
+}
+
 // ---------- Início ----------
 
 /// Limpezas que só podem acontecer antes de o WebView2 abrir as pastas
@@ -667,7 +874,7 @@ fn faxina_inicial(pasta_config: &PathBuf, pasta_local: &PathBuf) {
     let marca = pasta_local.join("apagar-tudo");
     if marca.exists() {
         let _ = std::fs::remove_dir_all(pasta_local.join("EBWebView"));
-        for arq in ["servicos.json", "pin.json", "downloads.json"] {
+        for arq in ["servicos.json", "pin.json", "downloads.json", "notas.json"] {
             let _ = std::fs::remove_file(pasta_config.join(arq));
         }
         let _ = std::fs::remove_file(&marca);
@@ -686,7 +893,12 @@ fn faxina_inicial(pasta_config: &PathBuf, pasta_local: &PathBuf) {
 }
 
 fn montar_janela(app: &AppHandle) -> tauri::Result<()> {
-    let janela = WindowBuilder::new(app, "principal")
+    let mut construtor = WindowBuilder::new(app, "principal");
+    // Ícone da janela definido aqui, para a barra de tarefas não mostrar o ícone em branco
+    if let Some(icone) = app.default_window_icon().cloned() {
+        construtor = construtor.icon(icone)?;
+    }
+    let janela = construtor
         .title("Ethos Connect")
         .inner_size(1280.0, 800.0)
         .min_inner_size(760.0, 480.0)
@@ -756,6 +968,17 @@ pub fn executar() {
     }));
 
     let resultado = tauri::Builder::default()
+        // Só uma cópia do app por vez. Duas cópias abrem a mesma sessão do WhatsApp
+        // duas vezes e o WhatsApp derruba a sessão (pede o QR code de novo).
+        // Abrir de novo só traz para a frente a janela que já está aberta.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _pasta| {
+            anotar("app aberto de novo: mostrando a janela que já estava aberta");
+            if let Some(janela) = app.get_window("principal") {
+                let _ = janela.unminimize();
+                let _ = janela.show();
+                let _ = janela.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -775,8 +998,18 @@ pub fn executar() {
                     std::process::exit(1);
                 }
             }
-            anotar(format!("iniciado: versão {}", app.package_info().version));
+            anotar(format!("iniciado: versão {} (processo {})", app.package_info().version, std::process::id()));
+            // Antes de tocar nos perfis: espera a sessão anterior terminar de gravar
+            manutencao::esperar_sessao_anterior(&pasta_local);
             faxina_inicial(&pasta_config, &pasta_local);
+            let aviso = manutencao::limpar_se_marcado(&pasta_local).map(|bytes| {
+                let mb = bytes as f64 / 1_048_576.0;
+                if mb >= 1.0 {
+                    format!("Pronto: {} MB liberados. Os logins continuam conectados.", mb.round())
+                } else {
+                    "Pronto: o cache já estava limpo. Os logins continuam conectados.".to_string()
+                }
+            });
 
             app.manage(Downloads::carregar(&pasta_config));
             app.manage(Estado {
@@ -788,6 +1021,7 @@ pub fn executar() {
                 pasta_local,
                 pid_navegador: Mutex::new(None),
                 encerrado: Mutex::new(false),
+                aviso_inicial: Mutex::new(aviso),
             });
 
             let handle = app.handle().clone();
@@ -836,6 +1070,20 @@ pub fn executar() {
             remover_download,
             limpar_downloads,
             arrastar_download,
+            ler_download,
+            info_espaco,
+            liberar_espaco,
+            diagnostico_texto,
+            exportar_backup,
+            reiniciar_app,
+            aviso_inicial,
+            abrir_conversa,
+            focar_conversa,
+            notificar_lembrete,
+            capturar_tela,
+            painel_notas,
+            carregar_notas,
+            salvar_notas,
         ])
         .build(tauri::generate_context!());
 

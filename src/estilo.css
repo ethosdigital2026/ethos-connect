@@ -304,3 +304,135 @@ body.com-dialogo #abertura { display: none; }
 .dl-acoes { align-items: center; }
 .dl-acoes .espaco { flex: 1; }
 .dialogo .campo[hidden] { display: none; }
+
+/* Miniatura e prévia dos downloads */
+.dl-mini {
+  flex: none; width: 38px; height: 44px; border-radius: 7px; object-fit: cover; background: #E3E9F1;
+}
+.dl-previa {
+  position: fixed; inset: 0; z-index: 10; background: rgba(6, 14, 26, .86);
+  display: flex; flex-direction: column; padding: 18px 22px 20px; gap: 12px;
+}
+.dl-previa[hidden] { display: none; }
+.dl-previa-topo { display: flex; align-items: center; gap: 10px; color: #fff; }
+.dl-previa-topo .t { flex: 1; font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-previa-topo button {
+  border: 0; border-radius: 9px; padding: 8px 14px; background: rgba(255, 255, 255, .14); color: #fff;
+  font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.dl-previa-topo button:hover { background: rgba(255, 255, 255, .24); }
+.dl-previa-corpo { flex: 1; min-height: 0; display: grid; place-items: center; }
+.dl-previa-corpo img, .dl-previa-corpo video { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
+.dl-previa-corpo iframe { width: 100%; height: 100%; border: 0; border-radius: 8px; background: #fff; }
+.dl-previa-corpo audio { width: min(520px, 100%); }
+.dl-previa-corpo .msg { color: #C9D3E1; font-size: 13px; }
+
+/* ---------- Ferramentas: conversa por número, lembretes, print, notas ---------- */
+.ferramentas {
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 0; margin-top: 6px;
+  border-top: 1px solid var(--azul-borda);
+}
+#btn-lembretes { position: relative; }
+#btn-lembretes.vencido { color: #F5B83D; }
+#btn-lembretes.vencido svg { animation: balancar 1.4s ease-in-out infinite; }
+@keyframes balancar { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-12deg); } 40% { transform: rotate(10deg); } 60% { transform: rotate(-6deg); } }
+.btn-barra.ligado { background: var(--azul-claro); color: #F5B83D; }
+#btn-print.esperando svg { animation: piscar 1.2s ease-in-out infinite; }
+
+/* Telas mais baixas: botões menores para tudo caber */
+@media (max-height: 860px) {
+  .btn-barra { height: 34px; }
+  .rodape, .ferramentas { gap: 3px; }
+  .marca { padding-bottom: 10px; margin-bottom: 8px; }
+}
+@media (max-height: 700px) {
+  .btn-barra { height: 29px; }
+  .servico { width: 42px; height: 42px; }
+  #lista { gap: 6px; }
+}
+
+/* Escolhas rápidas (lembretes, números recentes) */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button {
+  border: 1px solid #C9D3E1; background: #F3F6FA; color: var(--azul); border-radius: 999px;
+  padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+}
+.chips button:hover { background: #E3EAF3; }
+.chips button.escolhido { background: var(--azul); border-color: var(--azul); color: #fff; }
+.dialogo textarea {
+  width: 100%; padding: 10px 12px; border: 1px solid #C9D3E1; border-radius: 9px; resize: vertical;
+  font: inherit; font-size: 14px; color: var(--azul); background: #fff; min-height: 64px;
+}
+.dialogo textarea:focus { outline: 2px solid var(--azul-borda); outline-offset: 1px; }
+.dialogo input[type=datetime-local], .dialogo input[type=tel] {
+  width: 100%; padding: 10px 12px; border: 1px solid #C9D3E1; border-radius: 9px;
+  font: inherit; font-size: 14px; color: var(--azul); background: #fff;
+}
+.dialogo input[type=tel] { font-size: 17px; letter-spacing: .5px; }
+.dialogo .previa-numero { font-size: 12px; color: #1B8A4A; font-weight: 700; min-height: 16px; margin-top: 5px; }
+
+/* Lista de lembretes */
+.lb-lista { display: flex; flex-direction: column; gap: 6px; max-height: min(40vh, 320px); overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.lb-item { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 11px; background: #F3F6FA; }
+.lb-item.vencido { background: #FFF4DB; box-shadow: inset 3px 0 0 #F5B83D; }
+.lb-info { flex: 1; min-width: 0; }
+.lb-titulo { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb-detalhe { font-size: 11.5px; color: #5B6B82; margin-top: 3px; }
+.lb-nota { font-size: 12px; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+.lb-item .dl-botoes button { background: #fff; }
+.lb-vazio { color: #5B6B82; font-size: 13px; text-align: center; padding: 14px 0 4px; }
+.titulo-lista { font-size: 12px; font-weight: 700; margin: 18px 0 8px; display: flex; justify-content: space-between; }
+
+/* Configurações: linhas com botão */
+.dialogo .botao-linha { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.dialogo .botao-linha .ajuda { margin: 2px 0 0; }
+.dialogo .botao-linha strong { font-size: 13px; }
+.dialogo .botao-linha button {
+  flex: none; border: 0; border-radius: 9px; padding: 9px 14px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.dialogo.dialogo-rolavel { max-height: calc(100vh - 32px); overflow-y: auto; }
+
+/* Novidades */
+.novidades { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
+.novidades li { display: flex; gap: 12px; font-size: 13px; line-height: 1.45; }
+.novidades .n-icone {
+  flex: none; width: 34px; height: 34px; border-radius: 10px; background: #FFF4DB; color: #B7791F;
+  display: grid; place-items: center;
+}
+.novidades .n-icone svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.novidades strong { display: block; font-size: 13.5px; }
+
+/* ---------- Tema escuro ---------- */
+:root[data-tema=escuro] {
+  --azul: #0A1220;
+  --azul-claro: #131E31;
+  --azul-borda: #22314B;
+  --texto-suave: #93A2B9;
+}
+:root[data-tema=escuro] .dialogo { background: #121B2A; color: #E6ECF5; box-shadow: 0 20px 60px rgba(0, 0, 0, .6); }
+:root[data-tema=escuro] .dialogo input[type=text], :root[data-tema=escuro] .dialogo input[type=url],
+:root[data-tema=escuro] .dialogo input[type=number], :root[data-tema=escuro] .dialogo input[type=password],
+:root[data-tema=escuro] .dialogo input[type=tel], :root[data-tema=escuro] .dialogo input[type=datetime-local],
+:root[data-tema=escuro] .dialogo select, :root[data-tema=escuro] .dialogo textarea {
+  background: #0C1420; border-color: #2C3B55; color: #E6ECF5; color-scheme: dark;
+}
+:root[data-tema=escuro] .dialogo input:focus, :root[data-tema=escuro] .dialogo select:focus,
+:root[data-tema=escuro] .dialogo textarea:focus { outline-color: #3A6BAD; }
+:root[data-tema=escuro] .dialogo .ajuda, :root[data-tema=escuro] .dl-detalhe,
+:root[data-tema=escuro] .lb-detalhe, :root[data-tema=escuro] .dl-vazio, :root[data-tema=escuro] .lb-vazio { color: #93A2B9; }
+:root[data-tema=escuro] .btn-sec, :root[data-tema=escuro] .dl-botoes button { background: #22304A; color: #E6ECF5; }
+:root[data-tema=escuro] .dl-botoes button:hover { background: #2C3D5C; }
+:root[data-tema=escuro] .btn-pri { background: #3A6BAD; }
+:root[data-tema=escuro] .atalhos button, :root[data-tema=escuro] .chips button { background: #1A2638; border-color: #2C3B55; color: #E6ECF5; }
+:root[data-tema=escuro] .atalhos button:hover, :root[data-tema=escuro] .chips button:hover { background: #22304A; }
+:root[data-tema=escuro] .chips button.escolhido { background: #3A6BAD; border-color: #3A6BAD; }
+:root[data-tema=escuro] .dl-item:hover { background: #1A2638; border-color: #26344D; }
+:root[data-tema=escuro] .dialogo .secao { border-top-color: #26344D; }
+:root[data-tema=escuro] .lb-item { background: #1A2638; }
+:root[data-tema=escuro] .lb-item.vencido { background: #2E2714; }
+:root[data-tema=escuro] .lb-item .dl-botoes button { background: #22304A; }
+:root[data-tema=escuro] .dl-botoes .dl-x { background: transparent; }
+:root[data-tema=escuro] .dl-botoes .dl-x:hover { background: #3A1E22; }
+:root[data-tema=escuro] .novidades .n-icone { background: #2E2714; color: #F5B83D; }
+:root[data-tema=escuro] .dl-mini { background: #22304A; }
+:root[data-tema=escuro] .dialogo .ok, :root[data-tema=escuro] .dialogo .previa-numero { color: #4FD18B; }

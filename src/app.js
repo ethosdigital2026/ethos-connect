@@ -1,5 +1,5 @@
 const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+const { listen, emit, emitTo } = window.__TAURI__.event;
 
 // Telas internas do app (abrem como um serviço, sem internet)
 const URL_CALCULADORA = 'ethos://calculadora';
@@ -15,6 +15,10 @@ const CONFIG_PADRAO = {
   barraOculta: false,
   notificacoes: { ativas: true, discretas: false },
   bloqueioMinutos: 0,
+  tema: 'claro',
+  notasAbertas: false,
+  lembretes: [],
+  numerosRecentes: [],
   servicos: [
     { id: 'whatsapp', nome: 'WhatsApp', url: 'https://web.whatsapp.com/', tipo: 'whatsapp', perfil: 'whatsapp', hibernar: false },
     { id: 'whatsapp-business', nome: 'WhatsApp Business', url: 'https://web.whatsapp.com/', tipo: 'whatsapp-business', perfil: 'whatsapp-business', hibernar: false },
@@ -42,11 +46,13 @@ let bloqueado = false;
 let pinDefinido = false;
 let servicoInicial = null;
 let ultimoTotal = -1;
-const estado = {}; // id -> { carregado, ultimoUso, naoLidas }
+const estado = {}; // id -> { carregado, ultimoUso, naoLidas, conversa }
 
 const $ = (s) => document.querySelector(s);
-const est = (id) => (estado[id] ??= { carregado: false, ultimoUso: 0, naoLidas: 0 });
+const est = (id) => (estado[id] ??= { carregado: false, ultimoUso: 0, naoLidas: 0, conversa: '' });
 const servico = (id) => config.servicos.find((s) => s.id === id);
+const ehWhatsApp = (s) => !!s?.tipo?.startsWith('whatsapp');
+const escapar = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 async function salvar() {
   await invoke('salvar_config', { conteudo: JSON.stringify(config, null, 2) });
@@ -106,13 +112,14 @@ function criarIcone(s) {
 function render() {
   const lista = $('#lista');
   lista.replaceChildren();
-  for (const s of config.servicos) {
+  config.servicos.forEach((s, i) => {
     const e = est(s.id);
     const btn = document.createElement('button');
+    const atalho = i < 9 ? ` (Ctrl+${i + 1})` : '';
     btn.className = 'servico';
     btn.classList.toggle('ativo', s.id === ativo);
     btn.classList.toggle('hibernado', !e.carregado);
-    btn.title = s.nome;
+    btn.title = s.nome + atalho;
     btn.dataset.id = s.id;
     btn.append(criarIcone(s));
 
@@ -126,7 +133,7 @@ function render() {
       marca.className = 'marca-notif';
       marca.innerHTML = s.notificacoes === 'desligada' ? SVG_SINO_DESLIGADO : SVG_OLHO_FECHADO;
       btn.append(marca);
-      btn.title = `${s.nome} · notificações ${s.notificacoes === 'desligada' ? 'desligadas' : 'sem conteúdo'}`;
+      btn.title = `${s.nome}${atalho} · notificações ${s.notificacoes === 'desligada' ? 'desligadas' : 'sem conteúdo'}`;
     }
 
     btn.addEventListener('click', () => selecionar(s.id));
@@ -136,7 +143,7 @@ function render() {
     });
     lista.append(btn);
     atualizarSelo(s.id);
-  }
+  });
 }
 
 function atualizarSelo(id) {
@@ -272,6 +279,7 @@ async function selecionar(id) {
   await invoke('mostrar_servico', { id });
   render();
   atualizarZoomBarra();
+  enviarContextoNotas();
 }
 
 async function hibernar(id) {
@@ -279,6 +287,7 @@ async function hibernar(id) {
   const e = est(id);
   e.carregado = false;
   e.naoLidas = 0;
+  e.conversa = '';
   render();
   atualizarTotal();
   if (id === ativo) mostrarAbertura('Serviço hibernado. Clique no ícone para abrir de novo.');
@@ -304,8 +313,9 @@ async function expandir() {
 async function recolher(mostrarAtivo = true) {
   if (bloqueado) return;
   $('#dialogo').hidden = true;
-  $('#dialogo').classList.remove('dialogo-largo');
+  $('#dialogo').classList.remove('dialogo-largo', 'dialogo-rolavel');
   dialogoDownloadsAberto = false;
+  fecharPrevia();
   document.body.classList.remove('com-dialogo');
   if (!ativo || !servico(ativo) || !est(ativo).carregado) {
     mostrarAbertura(config.servicos.length ? 'Escolha um serviço na barra ao lado.' : 'Clique em + para adicionar um serviço.');
@@ -326,8 +336,10 @@ function mostrarAbertura(msg) {
 function abrirDialogo(html) {
   const form = $('#dialogo');
   form.innerHTML = html;
-  form.classList.remove('dialogo-largo');
+  form.classList.remove('dialogo-largo', 'dialogo-rolavel');
   dialogoDownloadsAberto = false;
+  dialogoLembretesAberto = false;
+  fecharPrevia();
   form.hidden = false;
   form.onsubmit = null;
   document.body.classList.add('com-dialogo');
@@ -488,21 +500,66 @@ function dialogoConfig() {
       </div>
     </div>
 
-    <p class="ajuda">Clique com o botão direito num ícone para recarregar, abrir no navegador, editar ou remover.</p>
+    <div class="secao">
+      <h3>Aparência</h3>
+      <div class="campo">
+        <label for="c-tema">Tema</label>
+        <select id="c-tema">
+          <option value="claro">Claro (azul Ethos)</option>
+          <option value="escuro">Escuro</option>
+          <option value="sistema">Igual ao Windows</option>
+        </select>
+        <div class="ajuda">Vale para a barra, as janelas do app, a calculadora e o bloco de notas. O tema do WhatsApp se escolhe nas configurações dele.</div>
+      </div>
+    </div>
+
+    <div class="secao">
+      <h3>Manutenção</h3>
+      <div class="botao-linha">
+        <div><strong>Espaço</strong><div class="ajuda" id="c-espaco">Calculando…</div></div>
+        <button type="button" class="btn-sec" id="c-liberar" disabled>Liberar espaço</button>
+      </div>
+      <div class="botao-linha">
+        <div><strong>Diagnóstico</strong><div class="ajuda" id="c-diag">Copia as informações para mandar ao suporte quando algo der errado.</div></div>
+        <button type="button" class="btn-sec" id="c-diagnostico">Copiar diagnóstico</button>
+      </div>
+      <div class="botao-linha">
+        <div><strong>Backup</strong><div class="ajuda" id="c-backup">Serviços, configurações, lembretes e notas. Os logins e o PIN não vão junto.</div></div>
+        <span style="display:flex;gap:6px">
+          <button type="button" class="btn-sec" id="c-exportar">Exportar</button>
+          <button type="button" class="btn-sec" id="c-importar">Importar</button>
+        </span>
+      </div>
+      <input type="file" id="c-arquivo" accept=".json,application/json" hidden>
+    </div>
+
+    <p class="ajuda">Clique com o botão direito num ícone para recarregar, abrir no navegador, editar ou remover. Ctrl+1 a Ctrl+9 pulam direto para cada serviço.</p>
     <p class="ajuda" id="c-versao">Ethos Connect · Ethos Digital</p>
     <div class="acoes">
       <button type="button" class="btn-sec" data-acao="cancelar">Cancelar</button>
       <button type="submit" class="btn-pri">Salvar</button>
     </div>`);
+  form.classList.add('dialogo-rolavel');
 
   const min = form.querySelector('#c-min');
   const bloq = form.querySelector('#c-bloq');
-  min.value = config.minutosHibernacao;
+  min.value = config.minutosHibernacao || 15;
   bloq.value = String(config.bloqueioMinutos);
   window.__TAURI__.app.getVersion().then((v) => {
     form.querySelector('#c-versao').textContent = `Ethos Connect ${v} · Ethos Digital · atualiza sozinho`;
   }).catch(() => {});
   montarCamposPin(form);
+
+  // O tema muda na hora, sem precisar do "Salvar"
+  const tema = form.querySelector('#c-tema');
+  tema.value = config.tema || 'claro';
+  tema.addEventListener('change', async () => {
+    config.tema = tema.value;
+    aplicarTema();
+    await salvar();
+  });
+
+  montarManutencao(form);
 
   form.onsubmit = async (ev) => {
     ev.preventDefault();
@@ -581,6 +638,605 @@ function montarCamposPin(form) {
   });
 }
 
+// ---------- Aviso simples ----------
+function dialogoAviso(titulo, texto, { botao = 'Ok', extra = null } = {}) {
+  const form = abrirDialogo(`
+    <h2>${escapar(titulo)}</h2>
+    <p>${escapar(texto)}</p>
+    <div class="acoes">
+      ${extra ? `<button type="button" class="btn-sec" id="av-extra">${escapar(extra.texto)}</button>` : ''}
+      <button type="submit" class="btn-pri">${escapar(botao)}</button>
+    </div>`);
+  if (extra) form.querySelector('#av-extra').addEventListener('click', () => extra.acao());
+  form.onsubmit = (ev) => { ev.preventDefault(); recolher(); };
+  return form;
+}
+
+// ---------- Tema ----------
+const escuroDoWindows = window.matchMedia('(prefers-color-scheme: dark)');
+
+function aplicarTema() {
+  const escolha = config?.tema || 'claro';
+  const escuro = escolha === 'escuro' || (escolha === 'sistema' && escuroDoWindows.matches);
+  document.documentElement.dataset.tema = escuro ? 'escuro' : 'claro';
+  // A calculadora e o bloco de notas acompanham
+  emit('tema', escolha).catch(() => {});
+}
+escuroDoWindows.addEventListener('change', () => aplicarTema());
+
+// ---------- Manutenção: espaço, diagnóstico, backup ----------
+const emMB = (b) => `${Math.round((b || 0) / 1_048_576).toLocaleString('pt-BR')} MB`;
+
+async function copiarTexto(texto) {
+  try {
+    // Se a área de transferência não responder logo, vai para o plano B
+    await Promise.race([
+      navigator.clipboard.writeText(texto),
+      new Promise((_, falha) => setTimeout(() => falha(new Error('sem resposta')), 1500)),
+    ]);
+    return true;
+  } catch {
+    // Plano B: o jeito antigo, que funciona mesmo sem permissão da área de transferência
+    const t = document.createElement('textarea');
+    t.value = texto;
+    t.style.position = 'fixed';
+    t.style.opacity = '0';
+    document.body.append(t);
+    t.select();
+    const ok = document.execCommand('copy');
+    t.remove();
+    return ok;
+  }
+}
+
+function montarManutencao(form) {
+  const espaco = form.querySelector('#c-espaco');
+  const liberar = form.querySelector('#c-liberar');
+  invoke('info_espaco').then((e) => {
+    espaco.textContent = `As contas ocupam ${emMB(e.total)}; ${emMB(e.cache)} são cache, que dá para apagar sem desconectar nada.`;
+    liberar.disabled = e.cache < 5 * 1_048_576;
+    if (liberar.disabled) liberar.title = 'O cache já está pequeno';
+  }).catch(() => { espaco.textContent = 'Não consegui medir agora.'; });
+
+  liberar.addEventListener('click', () => {
+    const f = abrirDialogo(`
+      <h2>Liberar espaço</h2>
+      <p>O Ethos Connect vai <strong>fechar e abrir de novo</strong> sozinho e apagar só o cache (cópias de imagens e arquivos do site, que voltam quando precisar).</p>
+      <p>Os WhatsApps e as outras contas <strong>continuam conectados</strong>, com as conversas.</p>
+      <div class="acoes">
+        <button type="button" class="btn-sec" data-acao="cancelar">Agora não</button>
+        <button type="submit" class="btn-pri">Liberar e reabrir</button>
+      </div>`);
+    f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      f.querySelector('.btn-pri').disabled = true;
+      f.querySelector('.btn-pri').textContent = 'Fechando…';
+      await invoke('liberar_espaco').catch((e) => dialogoAviso('Não deu certo', String(e)));
+    };
+  });
+
+  form.querySelector('#c-diagnostico').addEventListener('click', async (ev) => {
+    const botao = ev.currentTarget;
+    const aviso = form.querySelector('#c-diag');
+    botao.disabled = true;
+    try {
+      const r = await invoke('diagnostico_texto');
+      const copiou = await copiarTexto(r.texto);
+      aviso.textContent = (copiou ? 'Copiado! Cole na conversa com o suporte (Ctrl+V).' : 'Não consegui copiar.')
+        + (r.arquivo ? ` O arquivo também está nos Downloads: ${r.arquivo.nome}` : '');
+      aviso.style.color = copiou ? '' : 'var(--vermelho)';
+    } catch (e) {
+      aviso.textContent = String(e);
+    } finally {
+      botao.disabled = false;
+    }
+  });
+
+  form.querySelector('#c-exportar').addEventListener('click', async () => {
+    const aviso = form.querySelector('#c-backup');
+    try {
+      let notas = null;
+      try { notas = JSON.parse((await invoke('carregar_notas')) || 'null'); } catch {}
+      const backup = {
+        tipo: 'ethos-connect-backup',
+        versao: 1,
+        criadoEm: new Date().toISOString(),
+        versaoApp: await window.__TAURI__.app.getVersion().catch(() => ''),
+        config,
+        notas,
+      };
+      const d = await invoke('exportar_backup', { conteudo: JSON.stringify(backup, null, 2) });
+      aviso.textContent = `Salvo nos Downloads: ${d.nome}. Guarde num lugar seguro (pendrive, Drive…).`;
+      invoke('mostrar_download', { id: d.id }).catch(() => {});
+    } catch (e) {
+      aviso.textContent = `Não consegui exportar: ${e}`;
+    }
+  });
+
+  const arquivo = form.querySelector('#c-arquivo');
+  form.querySelector('#c-importar').addEventListener('click', () => arquivo.click());
+  arquivo.addEventListener('change', async () => {
+    const f = arquivo.files?.[0];
+    if (!f) return;
+    let backup;
+    try {
+      backup = JSON.parse(await f.text());
+      if (backup?.tipo !== 'ethos-connect-backup' || !Array.isArray(backup.config?.servicos)) throw new Error();
+    } catch {
+      form.querySelector('#c-backup').textContent = 'Esse arquivo não é um backup do Ethos Connect.';
+      return;
+    }
+    confirmarImportacao(backup, f.name);
+  });
+}
+
+function confirmarImportacao(backup, nomeArquivo) {
+  const qtd = backup.config.servicos.length;
+  const notas = backup.notas?.notas?.length ?? 0;
+  const quando = backup.criadoEm ? new Date(backup.criadoEm).toLocaleString('pt-BR') : 'data desconhecida';
+  const form = abrirDialogo(`
+    <h2>Restaurar backup</h2>
+    <p><strong>${escapar(nomeArquivo)}</strong><br>
+      Feito em ${escapar(quando)} · ${qtd} ${qtd === 1 ? 'serviço' : 'serviços'} · ${notas} ${notas === 1 ? 'nota' : 'notas'}</p>
+    <p>Isso <strong>troca</strong> os serviços, as configurações, os lembretes e as notas deste computador pelos do backup. O app reabre sozinho.</p>
+    <p class="ajuda">Os logins não vão no backup: cada WhatsApp e conta Google precisa ser conectado neste computador (um QR code por WhatsApp).</p>
+    <div class="acoes">
+      <button type="button" class="btn-sec" data-acao="cancelar">Cancelar</button>
+      <button type="submit" class="btn-pri">Restaurar e reabrir</button>
+    </div>`);
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    form.querySelector('.btn-pri').disabled = true;
+    try {
+      const novo = { ...structuredClone(CONFIG_PADRAO), ...backup.config, calculadoraAdicionada: true };
+      await invoke('salvar_config', { conteudo: JSON.stringify(novo, null, 2) });
+      if (backup.notas && Array.isArray(backup.notas.notas)) {
+        await invoke('salvar_notas', { conteudo: JSON.stringify(backup.notas) });
+      }
+      await invoke('reiniciar_app');
+    } catch (e) {
+      dialogoAviso('Não deu certo', String(e));
+    }
+  };
+}
+
+// ---------- Abrir conversa por número ----------
+// Aceita "(11) 98765-4321", "+1 555 123 4567", "011 98765-4321", "0 41 11 98765-4321"
+// e links wa.me. Sem código do país, entende como Brasil (+55).
+function normalizarNumero(bruto) {
+  let t = String(bruto ?? '').trim();
+  const link = t.match(/(?:wa\.me\/|phone=)(\+?[\d\s-]+)/i);
+  if (link) t = link[1];
+  const comPais = t.startsWith('+') || t.startsWith('00');
+  let d = t.replace(/\D/g, '');
+  if (t.startsWith('00')) d = d.slice(2);
+  if (!comPais) {
+    const tinhaZero = d.startsWith('0');
+    d = d.replace(/^0+/, '');
+    // "0 + operadora + DDD + número" (ex.: 0 41 11 987654321): tira a operadora
+    if (tinhaZero && (d.length === 12 || d.length === 13) && !d.startsWith('55')) d = d.slice(2);
+    if (d.length === 10 || d.length === 11) d = '55' + d;
+  }
+  return d.length >= 8 && d.length <= 15 ? d : null;
+}
+
+function formatarNumero(n) {
+  const m = n.match(/^55(\d{2})(\d{4,5})(\d{4})$/);
+  return m ? `+55 (${m[1]}) ${m[2]}-${m[3]}` : `+${n}`;
+}
+
+function whatsApps() {
+  return config.servicos.filter(ehWhatsApp);
+}
+
+function dialogoConversa() {
+  const lista = whatsApps();
+  if (!lista.length) {
+    dialogoAviso('Abrir conversa por número', 'Adicione um WhatsApp primeiro (botão + na barra).');
+    return;
+  }
+  const padrao = ehWhatsApp(servico(ativo)) ? ativo : lista[0].id;
+  const recentes = (config.numerosRecentes || []).slice(0, 8);
+  const form = abrirDialogo(`
+    <h2>Abrir conversa por número</h2>
+    <div class="campo">
+      <label for="cv-num">Número do WhatsApp</label>
+      <input id="cv-num" type="tel" placeholder="(11) 98765-4321" autocomplete="off" required>
+      <div class="previa-numero" id="cv-previa"></div>
+      <div class="ajuda">Com DDD; não precisa salvar o contato. Para outro país, comece com + e o código (ex.: +1). Também aceita link wa.me.</div>
+    </div>
+    ${lista.length > 1 ? `<div class="campo"><label for="cv-servico">Abrir no</label><select id="cv-servico">${
+      lista.map((s) => `<option value="${escapar(s.id)}">${escapar(s.nome)}</option>`).join('')}</select></div>` : ''}
+    <div class="campo">
+      <label for="cv-texto">Mensagem (opcional)</label>
+      <textarea id="cv-texto" maxlength="1500" placeholder="Já deixa a mensagem escrita; você revisa e envia."></textarea>
+    </div>
+    ${recentes.length ? `<div class="campo"><label>Recentes</label><div class="chips" id="cv-recentes"></div></div>` : ''}
+    <div class="erro" id="cv-erro"></div>
+    <div class="acoes">
+      <button type="button" class="btn-sec" data-acao="cancelar">Cancelar</button>
+      <button type="submit" class="btn-pri">Abrir conversa</button>
+    </div>`);
+
+  const num = form.querySelector('#cv-num');
+  const previa = form.querySelector('#cv-previa');
+  const sel = form.querySelector('#cv-servico');
+  if (sel) sel.value = padrao;
+  const atualizar = () => {
+    const n = normalizarNumero(num.value);
+    previa.textContent = num.value.trim() ? (n ? `Vai abrir: ${formatarNumero(n)}` : '') : '';
+  };
+  num.addEventListener('input', atualizar);
+  num.addEventListener('paste', () => setTimeout(atualizar, 0));
+
+  const chips = form.querySelector('#cv-recentes');
+  for (const r of recentes) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = r.nome ? `${r.nome} · ${formatarNumero(r.numero)}` : formatarNumero(r.numero);
+    b.addEventListener('click', () => { num.value = formatarNumero(r.numero); atualizar(); num.focus(); });
+    chips?.append(b);
+  }
+
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const erro = form.querySelector('#cv-erro');
+    const n = normalizarNumero(num.value);
+    if (!n) { erro.textContent = 'Confira o número: com DDD, tipo (11) 98765-4321.'; return; }
+    const id = sel ? sel.value : lista[0].id;
+    const texto = form.querySelector('#cv-texto').value;
+    form.querySelector('.btn-pri').disabled = true;
+    try {
+      await selecionar(id);
+      await invoke('abrir_conversa', { id, numero: n, texto });
+      config.numerosRecentes = [{ numero: n }, ...(config.numerosRecentes || []).filter((r) => r.numero !== n)].slice(0, 8);
+      await salvar();
+    } catch (e) {
+      form.querySelector('.btn-pri').disabled = false;
+      erro.textContent = String(e);
+    }
+  };
+}
+
+// ---------- Lembretes ("me lembra disso") ----------
+const MINUTO = 60_000;
+let temporizadorLembretes = null;
+
+function proximaHora(hora, diasAFrente = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + diasAFrente);
+  d.setHours(hora, 0, 0, 0);
+  return d.getTime();
+}
+
+function opcoesDeHorario() {
+  const agora = Date.now();
+  const op = [
+    ['Em 30 min', agora + 30 * MINUTO],
+    ['Em 1 hora', agora + 60 * MINUTO],
+    ['Em 2 horas', agora + 120 * MINUTO],
+  ];
+  if (new Date().getHours() < 17) op.push(['Hoje 18h', proximaHora(18)]);
+  op.push(['Amanhã 9h', proximaHora(9, 1)]);
+  return op;
+}
+
+function quandoLembrete(ms) {
+  const diff = ms - Date.now();
+  if (diff <= 0) {
+    const min = Math.round(-diff / MINUTO);
+    return min < 1 ? 'agora' : min < 60 ? `venceu há ${min} min` : `venceu ${formatarQuando(ms)}`;
+  }
+  if (diff < 60 * MINUTO) return `em ${Math.max(1, Math.round(diff / MINUTO))} min`;
+  return formatarQuando(ms);
+}
+
+const lembretesVencidos = () => (config.lembretes || []).filter((l) => l.quando <= Date.now());
+
+function atualizarSeloLembretes() {
+  const n = lembretesVencidos().length;
+  const selo = $('#selo-lembretes');
+  selo.hidden = n === 0;
+  selo.textContent = n > 9 ? '9+' : String(n);
+  $('#btn-lembretes').classList.toggle('vencido', n > 0);
+  const total = (config.lembretes || []).length;
+  $('#btn-lembretes').title = n ? `Lembretes: ${n} para agora` : total ? `Lembretes (${total} marcados)` : 'Lembretes: me lembra de responder';
+}
+
+async function verificarLembretes() {
+  let mudou = false;
+  for (const l of config.lembretes || []) {
+    if (l.quando <= Date.now() && !l.avisado) {
+      l.avisado = true;
+      mudou = true;
+      const s = servico(l.servico);
+      invoke('notificar_lembrete', {
+        titulo: `Lembrete: ${l.conversa || s?.nome || 'Ethos Connect'}`,
+        corpo: l.nota || (s ? `Hora de responder no ${s.nome}.` : 'Hora de responder.'),
+      }).catch(console.error);
+    }
+  }
+  if (mudou) await salvar();
+  atualizarSeloLembretes();
+  if (dialogoLembretesAberto && !$('#dialogo').hidden) desenharLembretes();
+}
+
+let dialogoLembretesAberto = false;
+
+function dialogoLembretes() {
+  const s = servico(ativo);
+  const conversa = ehWhatsApp(s) ? est(ativo).conversa : '';
+  const form = abrirDialogo(`
+    <h2>Lembretes</h2>
+    <div class="campo">
+      <label for="lb-conversa">Me lembra de</label>
+      <input id="lb-conversa" type="text" maxlength="120" placeholder="Responder o cliente, mandar o orçamento…">
+    </div>
+    <div class="linha">
+      <div class="campo"><label for="lb-servico">Onde</label><select id="lb-servico">${
+        config.servicos.map((o) => `<option value="${escapar(o.id)}">${escapar(o.nome)}</option>`).join('')}</select></div>
+    </div>
+    <div class="campo">
+      <label>Quando</label>
+      <div class="chips" id="lb-quando"></div>
+      <input id="lb-data" type="datetime-local" style="margin-top:8px" hidden>
+    </div>
+    <div class="campo"><label for="lb-nota">Observação (opcional)</label>
+      <textarea id="lb-nota" maxlength="500" placeholder="Ex.: mandar a proposta revisada"></textarea></div>
+    <div class="erro" id="lb-erro"></div>
+    <div class="acoes" style="margin-top:6px">
+      <button type="button" class="btn-sec" data-acao="cancelar">Fechar</button>
+      <button type="submit" class="btn-pri">Criar lembrete</button>
+    </div>
+    <div class="titulo-lista"><span>Marcados</span></div>
+    <div class="lb-lista" id="lb-lista"></div>`);
+  form.classList.add('dialogo-largo', 'dialogo-rolavel');
+  dialogoLembretesAberto = true;
+
+  const campoConversa = form.querySelector('#lb-conversa');
+  if (conversa) campoConversa.value = `Responder ${conversa}`;
+  form.querySelector('#lb-servico').value = s ? s.id : config.servicos[0]?.id ?? '';
+  const data = form.querySelector('#lb-data');
+  let escolhido = null;
+  const chips = form.querySelector('#lb-quando');
+  const marcar = (b) => chips.querySelectorAll('button').forEach((o) => o.classList.toggle('escolhido', o === b));
+  for (const [rotulo, ms] of opcoesDeHorario()) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = rotulo;
+    b.addEventListener('click', () => { escolhido = ms; data.hidden = true; marcar(b); });
+    chips.append(b);
+  }
+  const outro = document.createElement('button');
+  outro.type = 'button';
+  outro.textContent = 'Escolher dia e hora…';
+  outro.addEventListener('click', () => {
+    escolhido = null;
+    data.hidden = false;
+    const d = new Date(Date.now() + 60 * MINUTO);
+    d.setMinutes(0, 0, 0);
+    data.value = new Date(d.getTime() - d.getTimezoneOffset() * MINUTO).toISOString().slice(0, 16);
+    marcar(outro);
+    data.focus();
+  });
+  chips.append(outro);
+  setTimeout(() => campoConversa.focus(), 60);
+
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const erro = form.querySelector('#lb-erro');
+    const quando = !data.hidden && data.value ? new Date(data.value).getTime() : escolhido;
+    if (!quando) { erro.textContent = 'Escolha quando avisar.'; return; }
+    if (quando < Date.now() - MINUTO) { erro.textContent = 'Esse horário já passou.'; return; }
+    const texto = campoConversa.value.trim();
+    if (!texto) { erro.textContent = 'Escreva do que lembrar.'; campoConversa.focus(); return; }
+    const servicoId = form.querySelector('#lb-servico').value;
+    config.lembretes = [...(config.lembretes || []), {
+      id: 'l' + Date.now().toString(36),
+      servico: servicoId,
+      conversa: texto,
+      // Para tentar abrir a conversa certa depois
+      nomeConversa: servicoId === ativo ? conversa : '',
+      nota: form.querySelector('#lb-nota').value.trim(),
+      quando,
+      avisado: false,
+    }];
+    await salvar();
+    erro.textContent = '';
+    campoConversa.value = '';
+    form.querySelector('#lb-nota').value = '';
+    escolhido = null;
+    data.hidden = true;
+    marcar(null);
+    atualizarSeloLembretes();
+    desenharLembretes();
+  };
+  desenharLembretes();
+}
+
+function desenharLembretes() {
+  const lista = document.querySelector('#lb-lista');
+  if (!lista) return;
+  lista.replaceChildren();
+  const itens = [...(config.lembretes || [])].sort((a, b) => a.quando - b.quando);
+  if (!itens.length) {
+    const v = document.createElement('div');
+    v.className = 'lb-vazio';
+    v.textContent = 'Nenhum lembrete marcado.';
+    lista.append(v);
+    return;
+  }
+  for (const l of itens) {
+    const s = servico(l.servico);
+    const item = document.createElement('div');
+    item.className = 'lb-item';
+    item.classList.toggle('vencido', l.quando <= Date.now());
+    const info = document.createElement('div');
+    info.className = 'lb-info';
+    const t = document.createElement('div');
+    t.className = 'lb-titulo';
+    t.textContent = l.conversa;
+    const d = document.createElement('div');
+    d.className = 'lb-detalhe';
+    d.textContent = [quandoLembrete(l.quando), s?.nome].filter(Boolean).join(' · ');
+    info.append(t, d);
+    if (l.nota) {
+      const n = document.createElement('div');
+      n.className = 'lb-nota';
+      n.textContent = l.nota;
+      info.append(n);
+    }
+    const botoes = document.createElement('div');
+    botoes.className = 'dl-botoes';
+    const botao = (texto, titulo, acao, classe = '') => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = texto;
+      b.title = titulo;
+      if (classe) b.className = classe;
+      b.addEventListener('click', () => acao().catch(console.error));
+      botoes.append(b);
+    };
+    if (s) botao('Abrir', `Abrir o ${s.nome}`, () => abrirLembrete(l));
+    botao('+15 min', 'Lembrar de novo daqui a 15 minutos', async () => {
+      l.quando = Math.max(Date.now(), l.quando) + 15 * MINUTO;
+      l.avisado = false;
+      await salvar();
+      atualizarSeloLembretes();
+      desenharLembretes();
+    });
+    botao('Feito', 'Concluído: tirar da lista', async () => {
+      config.lembretes = config.lembretes.filter((o) => o.id !== l.id);
+      await salvar();
+      atualizarSeloLembretes();
+      desenharLembretes();
+    });
+    item.append(info, botoes);
+    lista.append(item);
+  }
+}
+
+async function abrirLembrete(l) {
+  const s = servico(l.servico);
+  if (!s) return;
+  await selecionar(s.id);
+  if (ehWhatsApp(s) && l.nomeConversa) invoke('focar_conversa', { id: s.id, nome: l.nomeConversa }).catch(() => {});
+}
+
+// ---------- Print da tela ----------
+async function tirarPrint() {
+  if (bloqueado) return;
+  if (!$('#dialogo').hidden) await recolher();
+  const s = servico(ativo);
+  const colar = ehWhatsApp(s) && est(ativo).carregado;
+  const botao = $('#btn-print');
+  botao.classList.add('esperando');
+  setTimeout(() => botao.classList.remove('esperando'), 4000);
+  try {
+    await invoke('capturar_tela', { colar });
+  } catch (e) {
+    botao.classList.remove('esperando');
+    dialogoAviso('Print da tela', String(e));
+  }
+}
+
+// ---------- Bloco de notas ----------
+function contextoNotas() {
+  const s = ativo ? servico(ativo) : null;
+  return {
+    servico: s?.id ?? null,
+    nomeServico: s?.nome ?? '',
+    conversa: ehWhatsApp(s) ? est(s.id).conversa || '' : '',
+  };
+}
+
+let notasCriadas = false;
+function enviarContextoNotas() {
+  if (notasCriadas) emitTo('notas', 'notas-contexto', contextoNotas()).catch(() => {});
+}
+
+async function alternarNotas(abrir = !config.notasAbertas) {
+  config.notasAbertas = abrir;
+  $('#btn-notas').classList.toggle('ligado', abrir);
+  $('#btn-notas').title = abrir ? 'Fechar o bloco de notas' : 'Bloco de notas ao lado da conversa';
+  try {
+    await invoke('painel_notas', { abrir });
+    if (abrir) { notasCriadas = true; enviarContextoNotas(); }
+  } catch (e) {
+    console.error(e);
+  }
+  salvar().catch(console.error);
+}
+
+listen('notas-pronto', () => { notasCriadas = true; enviarContextoNotas(); });
+listen('notas-fechar', () => alternarNotas(false));
+
+listen('servico-conversa', ({ payload }) => {
+  est(payload.id).conversa = payload.nome || '';
+  if (payload.id === ativo) enviarContextoNotas();
+});
+
+// ---------- Novidades da versão ----------
+const NOVIDADES = [
+  {
+    versao: '0.4.0',
+    itens: [
+      ['<path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5z"/><path d="M12 8v7M8.5 11.5h7"/>',
+        'Conversa por número', 'Abra uma conversa no WhatsApp só com o número, sem salvar o contato.'],
+      ['<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/>',
+        'Me lembra disso', 'Marque um lembrete para responder um cliente mais tarde. O app avisa na hora certa.'],
+      ['<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
+        'Print direto na conversa', 'Recorte um pedaço da tela e ele já entra na conversa aberta, pronto para enviar.'],
+      ['<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8"/>',
+        'Bloco de notas', 'Anotações ao lado do WhatsApp, separadas por conversa.'],
+      ['<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
+        'Tema escuro e mais', 'Tema escuro, prévia dos downloads, Ctrl+1 a Ctrl+9 para trocar de serviço, backup e liberar espaço.'],
+      ['<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+        'Mais estável', 'O app não abre duas vezes por engano, o que derrubava a sessão do WhatsApp.'],
+    ],
+  },
+];
+
+function compararVersao(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+
+function dialogoNovidades(desde) {
+  const versoes = NOVIDADES.filter((n) => !desde || compararVersao(n.versao, desde) > 0);
+  if (!versoes.length) return false;
+  const itens = versoes.flatMap((v) => v.itens);
+  const form = abrirDialogo(`
+    <h2>Novidades do Ethos Connect ${escapar(versoes[0].versao)}</h2>
+    <ul class="novidades">${itens.map(([icone, titulo, texto]) => `
+      <li><span class="n-icone"><svg viewBox="0 0 24 24">${icone}</svg></span>
+        <span><strong>${escapar(titulo)}</strong>${escapar(texto)}</span></li>`).join('')}
+    </ul>
+    <div class="acoes"><button type="submit" class="btn-pri">Entendi</button></div>`);
+  form.classList.add('dialogo-rolavel');
+  form.onsubmit = (ev) => { ev.preventDefault(); recolher(); };
+  return true;
+}
+
+// Recados que aparecem uma vez ao abrir: espaço liberado e novidades da versão
+let recadosMostrados = false;
+let configExistia = true;
+async function mostrarRecadosIniciais() {
+  if (recadosMostrados || bloqueado) return;
+  recadosMostrados = true;
+  const aviso = await invoke('aviso_inicial').catch(() => null);
+  if (aviso) { dialogoAviso('Espaço liberado', aviso); return; }
+  const versao = await window.__TAURI__.app.getVersion().catch(() => null);
+  if (!versao || config.versaoVista === versao) return;
+  const anterior = config.versaoVista;
+  config.versaoVista = versao;
+  await salvar();
+  // Instalação nova não precisa da lista de novidades
+  if (configExistia) dialogoNovidades(anterior);
+}
+
 // ---------- Downloads ----------
 // O que os serviços baixam aparece aqui: abrir, mostrar na pasta ou arrastar para fora.
 let downloads = [];
@@ -654,6 +1310,93 @@ function dialogoDownloads() {
   form.querySelector('#dl-limpar').addEventListener('click', () => invoke('limpar_downloads').catch(console.error));
   desenharDownloads();
   invoke('listar_downloads').then((l) => { downloads = l; desenharDownloads(); }).catch(console.error);
+}
+
+// Prévia: imagem, PDF, vídeo e áudio abrem aqui mesmo, sem sair do app
+const TIPOS_PREVIA = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
+  pdf: 'application/pdf',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/mp4',
+  mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac',
+};
+const extensao = (nome) => (nome.includes('.') ? nome.split('.').pop().toLowerCase() : '');
+const tipoPrevia = (nome) => TIPOS_PREVIA[extensao(nome)] || null;
+const LIMITE_MINIATURA = 15 * 1_048_576;
+const miniaturas = new Map(); // id -> URL da imagem (fica guardada enquanto o app está aberto)
+let urlPrevia = null;
+
+async function urlDoArquivo(d) {
+  const bytes = await invoke('ler_download', { id: d.id });
+  return URL.createObjectURL(new Blob([bytes], { type: tipoPrevia(d.nome) || 'application/octet-stream' }));
+}
+
+const observadorMiniaturas = new IntersectionObserver((entradas) => {
+  for (const e of entradas) {
+    if (!e.isIntersecting) continue;
+    observadorMiniaturas.unobserve(e.target);
+    const img = e.target;
+    const d = downloads.find((x) => x.id === +img.dataset.id);
+    if (!d) continue;
+    urlDoArquivo(d).then((url) => {
+      miniaturas.set(d.id, url);
+      img.src = url;
+    }).catch(() => img.replaceWith(iconeArquivo(d.nome)));
+  }
+}, { rootMargin: '120px' });
+
+function miniatura(d) {
+  const ehImagem = (tipoPrevia(d.nome) || '').startsWith('image/');
+  if (!ehImagem || d.estado !== 'concluido' || (d.tamanho && d.tamanho > LIMITE_MINIATURA)) return iconeArquivo(d.nome);
+  const img = document.createElement('img');
+  img.className = 'dl-mini';
+  img.alt = '';
+  img.draggable = false;
+  img.dataset.id = d.id;
+  if (miniaturas.has(d.id)) img.src = miniaturas.get(d.id);
+  else observadorMiniaturas.observe(img);
+  return img;
+}
+
+function fecharPrevia() {
+  const p = document.querySelector('#dl-previa');
+  if (p) p.remove();
+  if (urlPrevia && ![...miniaturas.values()].includes(urlPrevia)) URL.revokeObjectURL(urlPrevia);
+  urlPrevia = null;
+}
+
+async function abrirPrevia(d) {
+  fecharPrevia();
+  const p = document.createElement('div');
+  p.id = 'dl-previa';
+  p.className = 'dl-previa';
+  p.innerHTML = `<div class="dl-previa-topo"><span class="t"></span>
+      <button type="button" data-a="abrir">Abrir</button>
+      <button type="button" data-a="pasta">Mostrar na pasta</button>
+      <button type="button" data-a="fechar">Voltar (Esc)</button></div>
+    <div class="dl-previa-corpo"><span class="msg">Carregando…</span></div>`;
+  p.querySelector('.t').textContent = d.nome;
+  p.querySelector('[data-a=abrir]').addEventListener('click', () => invoke('abrir_download', { id: d.id }).catch(avisarErro));
+  p.querySelector('[data-a=pasta]').addEventListener('click', () => invoke('mostrar_download', { id: d.id }).catch(avisarErro));
+  p.querySelector('[data-a=fechar]').addEventListener('click', fecharPrevia);
+  document.body.append(p);
+
+  const corpo = p.querySelector('.dl-previa-corpo');
+  try {
+    const url = miniaturas.get(d.id) || await urlDoArquivo(d);
+    if (!p.isConnected) return;
+    urlPrevia = url;
+    const tipo = tipoPrevia(d.nome) || '';
+    let el;
+    if (tipo.startsWith('image/')) { el = document.createElement('img'); el.alt = d.nome; }
+    else if (tipo.startsWith('video/')) { el = document.createElement('video'); el.controls = true; el.autoplay = true; }
+    else if (tipo.startsWith('audio/')) { el = document.createElement('audio'); el.controls = true; el.autoplay = true; }
+    else { el = document.createElement('iframe'); el.title = d.nome; }
+    el.src = url;
+    corpo.replaceChildren(el);
+  } catch (e) {
+    const msg = corpo.querySelector('.msg');
+    if (msg) msg.textContent = String(e);
+  }
 }
 
 function avisarErro(e) {
@@ -732,13 +1475,20 @@ function desenharDownloads() {
       botoes.append(b);
     };
     const concluido = d.estado === 'concluido';
+    if (concluido && tipoPrevia(d.nome)) botao('Ver', 'Ver aqui mesmo, sem abrir outro programa', async () => abrirPrevia(d));
     if (concluido) botao('Abrir', 'Abrir o arquivo', () => invoke('abrir_download', { id: d.id }));
     if (d.estado !== 'baixando') {
       botao('Pasta', 'Mostrar na pasta', () => invoke('mostrar_download', { id: d.id }));
       botao('×', 'Tirar da lista (o arquivo continua no computador)', () => invoke('remover_download', { id: d.id }), 'dl-x');
     }
 
-    item.append(iconeArquivo(d.nome), info, botoes);
+    const icone = miniatura(d);
+    if (concluido && tipoPrevia(d.nome)) {
+      icone.style.cursor = 'zoom-in';
+      icone.title = 'Ver';
+      icone.addEventListener('click', () => abrirPrevia(d));
+    }
+    item.append(icone, info, botoes);
     if (concluido) {
       item.classList.add('arrastavel');
       item.addEventListener('dblclick', (ev) => {
@@ -790,6 +1540,7 @@ async function aposDesbloquear() {
   const id = ativo && servico(ativo) ? ativo : servicoInicial ?? config.servicos[0]?.id;
   if (id) await selecionar(id);
   else mostrarAbertura('Clique em + para adicionar um serviço.');
+  mostrarRecadosIniciais().catch(console.error);
 }
 
 function aguardar(segundos) {
@@ -902,12 +1653,23 @@ listen('menu-servico', async ({ payload: { acao, id } }) => {
 
 listen('zoom', ({ payload }) => mudarZoom(payload.id, payload.acao));
 
+// Ctrl+1…9: pula para o 1º…9º serviço da barra
+function irParaServico(n) {
+  const s = config.servicos[n - 1];
+  if (s && !bloqueado) selecionar(s.id).catch(console.error);
+}
+
 listen('atalho', ({ payload }) => {
   if (payload.acao === 'barra') ocultarBarra(!config.barraOculta);
+  else if (payload.acao === 'servico') irParaServico(payload.n);
 });
 
 $('#btn-adicionar').addEventListener('click', () => dialogoServico());
 $('#btn-downloads').addEventListener('click', () => dialogoDownloads());
+$('#btn-conversa').addEventListener('click', () => dialogoConversa());
+$('#btn-lembretes').addEventListener('click', () => dialogoLembretes());
+$('#btn-print').addEventListener('click', () => tirarPrint());
+$('#btn-notas').addEventListener('click', () => alternarNotas());
 $('#btn-config').addEventListener('click', () => dialogoConfig());
 $('#btn-ocultar').addEventListener('click', () => ocultarBarra(true));
 $('#btn-zoom-mais').addEventListener('click', () => ativo && mudarZoom(ativo, 'mais'));
@@ -917,10 +1679,17 @@ $('#faixa').addEventListener('click', () => ocultarBarra(false));
 $('#btn-notif').addEventListener('click', () => alterarNotificacoes({ ativas: !config.notificacoes.ativas }));
 $('#btn-discreto').addEventListener('click', () => alterarNotificacoes({ discretas: !config.notificacoes.discretas }));
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape' && !$('#dialogo').hidden) recolher();
+  if (ev.key === 'Escape') {
+    if (document.querySelector('#dl-previa')) fecharPrevia();
+    else if (!$('#dialogo').hidden) recolher();
+  }
   if (ev.ctrlKey && ev.altKey && !ev.shiftKey && ev.code === 'KeyB') {
     ev.preventDefault();
     ocultarBarra(!config.barraOculta);
+  }
+  if (ev.ctrlKey && !ev.altKey && !ev.shiftKey && /^Digit[1-9]$/.test(ev.code) && !bloqueado) {
+    ev.preventDefault();
+    irParaServico(+ev.code.slice(5));
   }
 });
 document.addEventListener('contextmenu', (ev) => {
@@ -937,9 +1706,14 @@ async function iniciar() {
     config = null;
   }
   if (!config || !Array.isArray(config.servicos)) {
+    configExistia = false;
     config = structuredClone(CONFIG_PADRAO);
     await salvar();
   }
+  config.tema = ['claro', 'escuro', 'sistema'].includes(config.tema) ? config.tema : 'claro';
+  config.lembretes = Array.isArray(config.lembretes) ? config.lembretes : [];
+  config.numerosRecentes = Array.isArray(config.numerosRecentes) ? config.numerosRecentes : [];
+  aplicarTema();
   // Configs salvas por versões anteriores não têm esses campos
   config.notificacoes = { ...CONFIG_PADRAO.notificacoes, ...config.notificacoes };
   config.barraOculta = !!config.barraOculta;
@@ -979,8 +1753,13 @@ async function iniciar() {
   } else if (inicial) await selecionar(inicial);
   else mostrarAbertura('Clique em + para adicionar um serviço.');
 
+  // O bloco de notas volta aberto se estava aberto
+  if (config.notasAbertas) await alternarNotas(true);
   setInterval(verificarHibernacao, 30_000);
+  verificarLembretes();
+  temporizadorLembretes = setInterval(verificarLembretes, 15_000);
   invoke('listar_downloads').then((l) => { downloads = l; atualizarSeloDownloads(); }).catch(console.error);
+  mostrarRecadosIniciais().catch(console.error);
 }
 
 iniciar();

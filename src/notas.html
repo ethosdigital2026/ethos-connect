@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notas</title>
+  <style>
+    @font-face { font-family: Montserrat; font-weight: 300; src: url(fonts/montserrat-latin-300-normal.woff2) format('woff2'); }
+    @font-face { font-family: Montserrat; font-weight: 500; src: url(fonts/montserrat-latin-500-normal.woff2) format('woff2'); }
+    @font-face { font-family: Montserrat; font-weight: 700; src: url(fonts/montserrat-latin-700-normal.woff2) format('woff2'); }
+
+    :root {
+      --fundo: #FFFFFF;
+      --fundo-2: #F5F7FA;
+      --texto: #0E2646;
+      --suave: #5B6B82;
+      --linha: #E3E9F1;
+      --campo: #FFFFFF;
+      --borda-campo: #C9D3E1;
+      --hover: #EEF2F7;
+      --destaque: #F5B83D;
+      --nota: #FFF8E6;
+      --vermelho: #E5484D;
+    }
+    :root[data-tema=escuro] {
+      --fundo: #111A28;
+      --fundo-2: #0C1420;
+      --texto: #E6ECF5;
+      --suave: #96A4BA;
+      --linha: #22304A;
+      --campo: #0C1420;
+      --borda-campo: #2C3B55;
+      --hover: #1A2638;
+      --nota: #1B2232;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--fundo); color: var(--texto);
+      font-family: Montserrat, "Segoe UI", sans-serif;
+      display: flex; flex-direction: column;
+      border-left: 1px solid var(--linha);
+    }
+    button { font: inherit; cursor: pointer; }
+
+    header { padding: 14px 14px 10px; border-bottom: 1px solid var(--linha); flex: none; }
+    .topo { display: flex; align-items: center; gap: 4px; }
+    .topo h1 { margin: 0; font-size: 15px; font-weight: 700; flex: 1; display: flex; align-items: center; gap: 8px; }
+    .topo h1 svg { width: 17px; height: 17px; color: var(--destaque); }
+    .icone {
+      width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--suave);
+      display: grid; place-items: center;
+    }
+    .icone:hover { background: var(--hover); color: var(--texto); }
+    .icone.ligado { background: var(--hover); color: var(--texto); }
+    .icone svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .contexto { margin-top: 6px; font-size: 11.5px; color: var(--suave); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 15px; }
+    .contexto strong { color: var(--texto); font-weight: 700; }
+
+    /* Editor */
+    #editor { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 12px 14px 10px; gap: 8px; }
+    #titulo {
+      border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--texto);
+      font: inherit; font-size: 15px; font-weight: 700; padding: 4px 0; outline: none; user-select: text;
+    }
+    #titulo:focus { border-bottom-color: var(--borda-campo); }
+    #titulo[readonly] { cursor: default; }
+    #texto {
+      flex: 1; resize: none; border: 1px solid var(--linha); border-radius: 12px; padding: 12px;
+      background: var(--nota); color: var(--texto); font: inherit; font-size: 13.5px; line-height: 1.55;
+      outline: none; user-select: text;
+    }
+    #texto:focus { border-color: var(--destaque); }
+    #texto::placeholder { color: var(--suave); }
+    .rodape { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--suave); min-height: 22px; }
+    .rodape .espaco { flex: 1; }
+    .btn-texto { border: 0; background: none; padding: 2px 4px; color: var(--suave); font-size: 11.5px; font-weight: 700; border-radius: 6px; }
+    .btn-texto:hover { color: var(--texto); background: var(--hover); }
+    .btn-texto.perigo:hover { color: var(--vermelho); }
+    .btn-texto[hidden] { display: none; }
+
+    /* Lista */
+    #lista { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+    #lista[hidden], #editor[hidden] { display: none; }
+    .busca { padding: 10px 14px; flex: none; }
+    .busca input {
+      width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--borda-campo);
+      background: var(--campo); color: var(--texto); font: inherit; font-size: 13px; outline: none; user-select: text;
+    }
+    .busca input:focus { border-color: var(--destaque); }
+    #itens { flex: 1; overflow-y: auto; padding: 0 8px 12px; }
+    .item {
+      display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--texto);
+      padding: 10px; border-radius: 10px;
+    }
+    .item:hover { background: var(--hover); }
+    .item .t { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item .p { font-size: 12px; color: var(--suave); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .item .d { font-size: 10.5px; color: var(--suave); margin-top: 4px; }
+    .vazio { color: var(--suave); font-size: 12.5px; text-align: center; padding: 30px 16px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topo">
+      <h1>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>
+        Notas
+      </h1>
+      <button class="icone" id="btn-lista" title="Todas as notas">
+        <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+      </button>
+      <button class="icone" id="btn-nova" title="Nova nota">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="icone" id="btn-fechar" title="Fechar o bloco de notas">
+        <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="contexto" id="contexto"></div>
+  </header>
+
+  <section id="editor">
+    <input id="titulo" type="text" maxlength="80" placeholder="Título da nota" spellcheck="false">
+    <textarea id="texto" spellcheck="true"></textarea>
+    <div class="rodape">
+      <button class="btn-texto" id="btn-conversa" hidden>← Voltar para a conversa</button>
+      <span class="espaco"></span>
+      <span id="situacao"></span>
+      <button class="btn-texto perigo" id="btn-apagar" hidden>Apagar</button>
+    </div>
+  </section>
+
+  <section id="lista" hidden>
+    <div class="busca"><input id="busca" type="search" placeholder="Buscar nas notas…"></div>
+    <div id="itens"></div>
+  </section>
+
+  <script src="tema.js"></script>
+  <script>
+    'use strict';
+    const { invoke } = window.__TAURI__.core;
+    const { listen, emitTo } = window.__TAURI__.event;
+    const $ = (s) => document.querySelector(s);
+
+    let dados = { versao: 1, notas: [] };
+    // O que está aberto no app: serviço e conversa do WhatsApp
+    let contexto = { servico: null, nomeServico: '', conversa: '' };
+    // "conversa": acompanha a conversa aberta; "nota": uma nota escolhida; "lista": todas
+    let modo = 'conversa';
+    let notaEscolhida = null;
+    let temporizador = null;
+
+    const chaveDaConversa = () => (contexto.servico && contexto.conversa ? `${contexto.servico}::${contexto.conversa}` : 'geral');
+    const tituloDaConversa = () => (contexto.conversa ? contexto.conversa : 'Anotações gerais');
+    const novoId = () => 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+    function notaAtual() {
+      if (modo === 'nota') return dados.notas.find((n) => n.id === notaEscolhida) || null;
+      return dados.notas.find((n) => n.chave === chaveDaConversa()) || null;
+    }
+
+    function quando(ms) {
+      const d = new Date(ms);
+      const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      if (d.toDateString() === new Date().toDateString()) return `hoje, ${hora}`;
+      return `${d.toLocaleDateString('pt-BR')}, ${hora}`;
+    }
+
+    function salvarDepois() {
+      $('#situacao').textContent = 'Salvando…';
+      clearTimeout(temporizador);
+      temporizador = setTimeout(salvarAgora, 500);
+    }
+
+    async function salvarAgora() {
+      clearTimeout(temporizador);
+      temporizador = null;
+      // Nota da conversa que ficou vazia não precisa existir
+      dados.notas = dados.notas.filter((n) => !(n.chave && !n.texto.trim()));
+      try {
+        await invoke('salvar_notas', { conteudo: JSON.stringify(dados) });
+        $('#situacao').textContent = 'Salvo';
+      } catch (e) {
+        $('#situacao').textContent = 'Não consegui salvar';
+        console.error(e);
+      }
+    }
+
+    function desenharContexto() {
+      const el = $('#contexto');
+      el.replaceChildren();
+      if (modo === 'lista') { el.textContent = `${dados.notas.length} ${dados.notas.length === 1 ? 'nota' : 'notas'}`; return; }
+      if (modo === 'nota') { el.textContent = 'Nota escolhida na lista'; return; }
+      if (contexto.conversa) {
+        el.append('Conversa: ');
+        const b = document.createElement('strong');
+        b.textContent = contexto.conversa;
+        el.append(b, contexto.nomeServico ? ` · ${contexto.nomeServico}` : '');
+      } else {
+        el.textContent = contexto.servico ? 'Abra uma conversa para anotar sobre ela' : 'Notas gerais';
+      }
+    }
+
+    function desenharEditor() {
+      const n = notaAtual();
+      const daConversa = modo === 'conversa';
+      $('#titulo').value = n ? n.titulo : (daConversa ? tituloDaConversa() : '');
+      $('#titulo').readOnly = daConversa;
+      $('#texto').value = n ? n.texto : '';
+      $('#texto').placeholder = daConversa && contexto.conversa
+        ? `Anote o que precisa lembrar sobre ${contexto.conversa}: pedidos, combinados, prazos…`
+        : 'Escreva aqui. Tudo é salvo sozinho.';
+      $('#btn-apagar').hidden = !n;
+      $('#btn-conversa').hidden = daConversa;
+      $('#situacao').textContent = n ? `Editada ${quando(n.atualizada)}` : '';
+    }
+
+    function desenharLista() {
+      const termo = $('#busca').value.trim().toLowerCase();
+      const itens = $('#itens');
+      itens.replaceChildren();
+      const lista = dados.notas
+        .filter((n) => !termo || `${n.titulo}\n${n.texto}`.toLowerCase().includes(termo))
+        .sort((a, b) => b.atualizada - a.atualizada);
+      if (!lista.length) {
+        const v = document.createElement('div');
+        v.className = 'vazio';
+        v.textContent = termo ? 'Nenhuma nota com esse texto.' : 'Nenhuma nota ainda. Abra uma conversa e escreva, ou clique em + para uma nota livre.';
+        itens.append(v);
+        return;
+      }
+      for (const n of lista) {
+        const b = document.createElement('button');
+        b.className = 'item';
+        const t = document.createElement('div');
+        t.className = 't';
+        t.textContent = n.titulo || 'Sem título';
+        const p = document.createElement('div');
+        p.className = 'p';
+        p.textContent = n.texto.trim() || '(vazia)';
+        const d = document.createElement('div');
+        d.className = 'd';
+        d.textContent = quando(n.atualizada);
+        b.append(t, p, d);
+        b.addEventListener('click', () => abrirNota(n.id));
+        itens.append(b);
+      }
+    }
+
+    function desenhar() {
+      $('#editor').hidden = modo === 'lista';
+      $('#lista').hidden = modo !== 'lista';
+      $('#btn-lista').classList.toggle('ligado', modo === 'lista');
+      desenharContexto();
+      if (modo === 'lista') desenharLista();
+      else desenharEditor();
+    }
+
+    function abrirNota(id) {
+      modo = 'nota';
+      notaEscolhida = id;
+      desenhar();
+      $('#texto').focus();
+    }
+
+    $('#texto').addEventListener('input', () => {
+      let n = notaAtual();
+      if (!n) {
+        if (modo === 'conversa') {
+          n = { id: novoId(), titulo: tituloDaConversa(), texto: '', chave: chaveDaConversa(), atualizada: Date.now() };
+        } else {
+          n = { id: notaEscolhida || novoId(), titulo: $('#titulo').value.trim() || 'Nota', texto: '', chave: null, atualizada: Date.now() };
+          notaEscolhida = n.id;
+        }
+        dados.notas.push(n);
+        $('#btn-apagar').hidden = false;
+      }
+      n.texto = $('#texto').value;
+      n.atualizada = Date.now();
+      salvarDepois();
+    });
+
+    $('#titulo').addEventListener('input', () => {
+      const n = notaAtual();
+      if (!n || modo !== 'nota') return;
+      n.titulo = $('#titulo').value.trim() || 'Nota';
+      n.atualizada = Date.now();
+      salvarDepois();
+    });
+
+    $('#btn-nova').addEventListener('click', () => {
+      const n = { id: novoId(), titulo: 'Nova nota', texto: '', chave: null, atualizada: Date.now() };
+      dados.notas.push(n);
+      salvarDepois();
+      abrirNota(n.id);
+      $('#titulo').select();
+      $('#titulo').focus();
+    });
+
+    $('#btn-lista').addEventListener('click', () => {
+      modo = modo === 'lista' ? 'conversa' : 'lista';
+      desenhar();
+      if (modo === 'lista') $('#busca').focus();
+    });
+
+    $('#btn-conversa').addEventListener('click', () => { modo = 'conversa'; desenhar(); });
+    $('#busca').addEventListener('input', desenharLista);
+
+    $('#btn-apagar').addEventListener('click', () => {
+      const n = notaAtual();
+      if (!n) return;
+      if (!confirm(`Apagar a nota "${n.titulo}"? Não dá para desfazer.`)) return;
+      dados.notas = dados.notas.filter((o) => o.id !== n.id);
+      salvarAgora();
+      modo = 'conversa';
+      desenhar();
+    });
+
+    $('#btn-fechar').addEventListener('click', async () => {
+      if (temporizador) await salvarAgora();
+      emitTo('barra', 'notas-fechar', null);
+    });
+
+    // Ctrl+1…9 e Ctrl+Alt+B funcionam aqui também
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyB') {
+        e.preventDefault();
+        emitTo('barra', 'atalho', { acao: 'barra', n: 0 });
+      } else if (e.ctrlKey && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        e.preventDefault();
+        emitTo('barra', 'atalho', { acao: 'servico', n: +e.code.slice(5) });
+      }
+    });
+    window.addEventListener('blur', () => { if (temporizador) salvarAgora(); });
+
+    listen('notas-contexto', ({ payload }) => {
+      const mudouConversa = payload.servico !== contexto.servico || payload.conversa !== contexto.conversa;
+      contexto = { servico: payload.servico || null, nomeServico: payload.nomeServico || '', conversa: payload.conversa || '' };
+      if (!mudouConversa) return;
+      if (temporizador) salvarAgora();
+      if (modo === 'conversa') desenhar();
+      else desenharContexto();
+    });
+
+    // Backup restaurado ou notas trocadas por fora: recarrega
+    listen('notas-recarregar', async () => { await carregar(); desenhar(); });
+
+    async function carregar() {
+      try {
+        const texto = await invoke('carregar_notas');
+        const lido = texto ? JSON.parse(texto) : null;
+        if (lido && Array.isArray(lido.notas)) dados = lido;
+      } catch (e) { console.error('notas inválidas', e); }
+    }
+
+    (async () => {
+      await carregar();
+      desenhar();
+      emitTo('barra', 'notas-pronto', null);
+    })();
+  </script>
+</body>
+</html>

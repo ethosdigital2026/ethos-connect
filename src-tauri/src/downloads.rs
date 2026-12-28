@@ -89,7 +89,7 @@ pub fn pasta_downloads(app: &AppHandle) -> PathBuf {
 }
 
 /// Nome livre na pasta: "foto.jpg", "foto (1).jpg", "foto (2).jpg"...
-fn nome_livre(pasta: &Path, nome: &str) -> PathBuf {
+pub fn nome_livre(pasta: &Path, nome: &str) -> PathBuf {
     let caminho = pasta.join(nome);
     if !caminho.exists() {
         return caminho;
@@ -191,6 +191,33 @@ pub fn terminou(app: &AppHandle, url: &Url, caminho: Option<PathBuf>, sucesso: b
     }
     avisar_lista(app);
     concluido
+}
+
+/// Salva um arquivo criado pelo próprio app (backup, diagnóstico) na pasta Downloads
+/// e coloca na lista, para abrir ou arrastar para uma conversa
+pub fn salvar_arquivo(app: &AppHandle, nome: &str, conteudo: &[u8]) -> Result<Download, String> {
+    let caminho = nome_livre(&pasta_downloads(app), &limpar_nome(nome));
+    std::fs::write(&caminho, conteudo).map_err(|e| format!("Não consegui salvar o arquivo: {e}"))?;
+    let estado = app.state::<Downloads>();
+    let d = {
+        let mut l = estado.lista.lock().unwrap();
+        let d = Download {
+            id: l.iter().map(|d| d.id).max().unwrap_or(0) + 1,
+            nome: caminho.file_name().and_then(|n| n.to_str()).unwrap_or(nome).to_string(),
+            caminho: caminho.to_string_lossy().into_owned(),
+            url: String::new(),
+            estado: "concluido".into(),
+            tamanho: conteudo.len() as u64,
+            quando: chrono::Local::now().timestamp_millis(),
+            servico: String::new(),
+        };
+        l.insert(0, d.clone());
+        l.truncate(MAXIMO);
+        estado.salvar(&l);
+        d
+    };
+    avisar_lista(app);
+    Ok(d)
 }
 
 /// Arrasta um arquivo baixado para fora do app (Área de Trabalho, Explorer, e-mail...)
